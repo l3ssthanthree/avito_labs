@@ -2,8 +2,14 @@
 
 package push
 
-import "net/http"
+import (
+	"context"
 
-type httpClient interface {
-	Do(request *http.Request) (*http.Response, error)
+	"google.golang.org/grpc"
+
+	pb "github.com/l3ssthanthree/avito_labs/internal/generated/push/v1"
+)
+
+type pushClient interface {
+	SendPush(context.Context, *pb.SendPushRequest, ...grpc.CallOption) (*pb.SendPushResponse, error)
 }

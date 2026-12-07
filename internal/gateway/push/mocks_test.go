@@ -10,47 +10,54 @@
 package push
 
 import (
-	http "net/http"
+	context "context"
 	reflect "reflect"
 
+	pushv1 "github.com/l3ssthanthree/avito_labs/internal/generated/push/v1"
 	gomock "go.uber.org/mock/gomock"
+	grpc "google.golang.org/grpc"
 )
 
-// MockhttpClient is a mock of httpClient interface.
-type MockhttpClient struct {
+// MockpushClient is a mock of pushClient interface.
+type MockpushClient struct {
 	ctrl     *gomock.Controller
-	recorder *MockhttpClientMockRecorder
+	recorder *MockpushClientMockRecorder
 	isgomock struct{}
 }
 
-// MockhttpClientMockRecorder is the mock recorder for MockhttpClient.
-type MockhttpClientMockRecorder struct {
-	mock *MockhttpClient
+// MockpushClientMockRecorder is the mock recorder for MockpushClient.
+type MockpushClientMockRecorder struct {
+	mock *MockpushClient
 }
 
-// NewMockhttpClient creates a new mock instance.
-func NewMockhttpClient(ctrl *gomock.Controller) *MockhttpClient {
-	mock := &MockhttpClient{ctrl: ctrl}
-	mock.recorder = &MockhttpClientMockRecorder{mock}
+// NewMockpushClient creates a new mock instance.
+func NewMockpushClient(ctrl *gomock.Controller) *MockpushClient {
+	mock := &MockpushClient{ctrl: ctrl}
+	mock.recorder = &MockpushClientMockRecorder{mock}
 	return mock
 }
 
 // EXPECT returns an object that allows the caller to indicate expected use.
-func (m *MockhttpClient) EXPECT() *MockhttpClientMockRecorder {
+func (m *MockpushClient) EXPECT() *MockpushClientMockRecorder {
 	return m.recorder
 }
 
-// Do mocks base method.
-func (m *MockhttpClient) Do(request *http.Request) (*http.Response, error) {
+// SendPush mocks base method.
+func (m *MockpushClient) SendPush(arg0 context.Context, arg1 *pushv1.SendPushRequest, arg2 ...grpc.CallOption) (*pushv1.SendPushResponse, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Do", request)
-	ret0, _ := ret[0].(*http.Response)
+	varargs := []any{arg0, arg1}
+	for _, a := range arg2 {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "SendPush", varargs...)
+	ret0, _ := ret[0].(*pushv1.SendPushResponse)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
-// Do indicates an expected call of Do.
-func (mr *MockhttpClientMockRecorder) Do(request any) *gomock.Call {
+// SendPush indicates an expected call of SendPush.
+func (mr *MockpushClientMockRecorder) SendPush(arg0, arg1 any, arg2 ...any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Do", reflect.TypeOf((*MockhttpClient)(nil).Do), request)
+	varargs := append([]any{arg0, arg1}, arg2...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SendPush", reflect.TypeOf((*MockpushClient)(nil).SendPush), varargs...)
 }

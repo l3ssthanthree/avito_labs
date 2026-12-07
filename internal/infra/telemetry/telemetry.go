@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"runtime/debug"
 
@@ -21,9 +23,10 @@ import (
 )
 
 type Telemetry struct {
-	Logger *slog.Logger
-	Traces *sdktrace.TracerProvider
-	Meters *sdkmetric.MeterProvider
+	Logger     *slog.Logger
+	Traces     *sdktrace.TracerProvider
+	Meters     *sdkmetric.MeterProvider
+	httpClient *http.Client
 }
 
 func New(ctx context.Context, cfg config.TelemetryConfig, level string) (*Telemetry, error) {
@@ -42,17 +45,27 @@ func New(ctx context.Context, cfg config.TelemetryConfig, level string) (*Teleme
 		return nil, fmt.Errorf("create OpenTelemetry resource: %w", err)
 	}
 
-	traces, err := traceExporter(ctx, cfg)
+	transport := &http.Transport{
+		Proxy:               http.ProxyFromEnvironment,
+		DialContext:         (&net.Dialer{Timeout: cfg.ExportTimeout, KeepAlive: cfg.ExportTimeout}).DialContext,
+		TLSHandshakeTimeout: cfg.ExportTimeout, IdleConnTimeout: cfg.ExportTimeout, ForceAttemptHTTP2: true,
+		MaxIdleConns: 2, MaxIdleConnsPerHost: 2,
+	}
+	client := &http.Client{Transport: transport, Timeout: cfg.ExportTimeout}
+	traces, err := traceExporter(ctx, cfg, client)
 	if err != nil {
+		client.CloseIdleConnections()
 		return nil, fmt.Errorf("create OTLP trace exporter: %w", err)
 	}
-	metrics, err := metricExporter(ctx, cfg)
+	metrics, err := metricExporter(ctx, cfg, client)
 	if err != nil {
+		defer client.CloseIdleConnections()
 		return nil, errors.Join(fmt.Errorf("create OTLP metric exporter: %w", err), traces.Shutdown(ctx))
 	}
 	return &Telemetry{
-		Logger: logger,
-		Traces: sdktrace.NewTracerProvider(sdktrace.WithResource(res), sdktrace.WithBatcher(traces)),
+		httpClient: client,
+		Logger:     logger,
+		Traces:     sdktrace.NewTracerProvider(sdktrace.WithResource(res), sdktrace.WithBatcher(traces)),
 		Meters: sdkmetric.NewMeterProvider(
 			sdkmetric.WithResource(res),
 			sdkmetric.WithReader(sdkmetric.NewPeriodicReader(metrics)),
@@ -61,21 +74,22 @@ func New(ctx context.Context, cfg config.TelemetryConfig, level string) (*Teleme
 }
 
 func (t *Telemetry) Close(ctx context.Context) error {
+	defer t.httpClient.CloseIdleConnections()
 	return errors.Join(t.Meters.Shutdown(ctx), t.Traces.Shutdown(ctx))
 }
 
-func traceExporter(ctx context.Context, cfg config.TelemetryConfig) (sdktrace.SpanExporter, error) {
+func traceExporter(ctx context.Context, cfg config.TelemetryConfig, client *http.Client) (sdktrace.SpanExporter, error) {
 	if cfg.Protocol == "grpc" {
 		return otlptracegrpc.New(ctx)
 	}
-	return otlptracehttp.New(ctx)
+	return otlptracehttp.New(ctx, otlptracehttp.WithHTTPClient(client))
 }
 
-func metricExporter(ctx context.Context, cfg config.TelemetryConfig) (sdkmetric.Exporter, error) {
+func metricExporter(ctx context.Context, cfg config.TelemetryConfig, client *http.Client) (sdkmetric.Exporter, error) {
 	if cfg.Protocol == "grpc" {
 		return otlpmetricgrpc.New(ctx)
 	}
-	return otlpmetrichttp.New(ctx)
+	return otlpmetrichttp.New(ctx, otlpmetrichttp.WithHTTPClient(client))
 }
 
 func buildVersion() string {
