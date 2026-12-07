@@ -12,6 +12,10 @@ type tripCreator interface {
 	Create(ctx context.Context, input domain.CreateInput, key *uuid.UUID) (domain.Trip, bool, error)
 }
 
+type commandCreator interface {
+	CreateCommand(context.Context, domain.CreateInput, uuid.UUID) (domain.Trip, bool, error)
+}
+
 type positionSaver interface {
 	Save(ctx context.Context, id uuid.UUID, input domain.PositionInput) (domain.Position, error)
 }

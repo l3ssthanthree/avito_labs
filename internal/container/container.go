@@ -8,11 +8,20 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"google.golang.org/grpc"
 
 	"github.com/l3ssthanthree/avito_labs/internal/config"
+	"github.com/l3ssthanthree/avito_labs/internal/consumer/tripcommands"
 	"github.com/l3ssthanthree/avito_labs/internal/gateway/push"
+	rpc "github.com/l3ssthanthree/avito_labs/internal/grpc"
+	"github.com/l3ssthanthree/avito_labs/internal/grpc/trip/addposition"
+	createrpc "github.com/l3ssthanthree/avito_labs/internal/grpc/trip/create"
+	finishrpc "github.com/l3ssthanthree/avito_labs/internal/grpc/trip/finish"
+	getrpc "github.com/l3ssthanthree/avito_labs/internal/grpc/trip/get"
+	"github.com/l3ssthanthree/avito_labs/internal/grpc/trip/listpositions"
+	"github.com/l3ssthanthree/avito_labs/internal/grpc/trip/watch"
 	transport "github.com/l3ssthanthree/avito_labs/internal/http"
-	"github.com/l3ssthanthree/avito_labs/internal/http/health"
+	httphealth "github.com/l3ssthanthree/avito_labs/internal/http/health"
 	"github.com/l3ssthanthree/avito_labs/internal/http/middleware"
 	positionlisthttp "github.com/l3ssthanthree/avito_labs/internal/http/position/list"
 	positionsavehttp "github.com/l3ssthanthree/avito_labs/internal/http/position/save"
@@ -21,9 +30,12 @@ import (
 	createhttp "github.com/l3ssthanthree/avito_labs/internal/http/trip/create"
 	finishhttp "github.com/l3ssthanthree/avito_labs/internal/http/trip/finish"
 	gethttp "github.com/l3ssthanthree/avito_labs/internal/http/trip/get"
+	"github.com/l3ssthanthree/avito_labs/internal/infra/kafka"
+	notifications "github.com/l3ssthanthree/avito_labs/internal/infra/positions"
 	"github.com/l3ssthanthree/avito_labs/internal/infra/postgres"
 	"github.com/l3ssthanthree/avito_labs/internal/infra/postgres/transaction"
 	"github.com/l3ssthanthree/avito_labs/internal/infra/telemetry"
+	producer "github.com/l3ssthanthree/avito_labs/internal/producer/trip"
 	repository "github.com/l3ssthanthree/avito_labs/internal/repository/trip"
 	positionlist "github.com/l3ssthanthree/avito_labs/internal/usecase/position/list"
 	positionsave "github.com/l3ssthanthree/avito_labs/internal/usecase/position/save"
@@ -35,128 +47,194 @@ import (
 
 type Container struct {
 	Server        *http.Server
+	RPC           *grpc.Server
 	Logger        *slog.Logger
+	checks        *rpc.Health
 	database      *pgxpool.Pool
 	observability *telemetry.Telemetry
 	positions     *positions.Pool
+	notifications *notifications.Notifications
 	push          *push.Gateway
+	producer      *kafka.Producer
+	consumer      *kafka.Consumer
+	started       bool
 }
 
 func New(ctx context.Context, cfg config.Config) (_ *Container, err error) {
-	observability, err := telemetry.New(ctx, cfg.Telemetry, cfg.LogLevel)
+	c := &Container{}
+	c.observability, err = telemetry.New(ctx, cfg.Telemetry, cfg.LogLevel)
 	if err != nil {
 		return nil, err
 	}
+	c.Logger = c.observability.Logger
 	defer func() {
 		if err != nil {
 			closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.ShutdownTimeout)
 			defer cancel()
-			err = errors.Join(err, observability.Close(closeCtx))
+			err = errors.Join(err, c.Close(closeCtx))
 		}
 	}()
-
-	tracer, err := telemetry.NewPostgresTracer(observability.Traces, observability.Meters.Meter("tripgo/postgres"))
+	tracer, err := telemetry.NewPostgresTracer(c.observability.Traces, c.observability.Meters.Meter("tripgo/postgres"))
 	if err != nil {
 		return nil, err
 	}
-	database, err := postgres.Open(ctx, cfg.Database, tracer)
+	c.database, err = postgres.Open(ctx, cfg.Database, tracer)
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		if err != nil {
-			database.Close()
-		}
-	}()
-	pushGateway, err := push.New(cfg.Positions.PushURL, cfg.Positions.PushTimeout, observability.Traces)
+	c.push, err = push.New(cfg.Positions.PushAddr, cfg.Positions.PushTimeout, c.observability.Traces, c.observability.Meters.Meter("tripgo/push"))
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		if err != nil {
-			pushGateway.Close()
-		}
-	}()
-	transactionManager := transaction.New(database)
-	tripRepository := repository.New(transactionManager)
-	worker, err := positions.New(tripRepository, pushGateway, cfg.Positions, cfg.Database.QueryTimeout,
-		positions.RealClock{}, observability.Logger, observability.Traces, observability.Meters.Meter("tripgo/positions"))
+	c.producer, err = kafka.NewProducer(cfg.Broker, c.observability.Traces, c.observability.Meters.Meter("tripgo/kafka"))
 	if err != nil {
 		return nil, err
 	}
-	handler, err := newHTTPHandler(database, cfg, observability, transactionManager, tripRepository, worker)
+	manager := transaction.New(c.database)
+	repo := repository.New(manager)
+	c.positions, err = positions.New(repo, c.push, cfg.Positions, cfg.Database.QueryTimeout, positions.RealClock{}, c.Logger, c.observability.Traces, c.observability.Meters.Meter("tripgo/positions"))
 	if err != nil {
 		return nil, err
 	}
-	return &Container{
-		Server: &http.Server{
-			Addr:              cfg.HTTP.Addr,
-			Handler:           handler,
-			ReadTimeout:       cfg.HTTP.ReadTimeout,
-			ReadHeaderTimeout: cfg.HTTP.ReadHeaderTimeout,
-			WriteTimeout:      cfg.HTTP.WriteTimeout,
-			IdleTimeout:       cfg.HTTP.IdleTimeout,
-		},
-		Logger: observability.Logger, database: database, observability: observability,
-		positions: worker, push: pushGateway,
-	}, nil
+	if err := c.wire(cfg, manager, repo); err != nil {
+		return nil, err
+	}
+	return c, nil
 }
 
-func newHTTPHandler(database *pgxpool.Pool, cfg config.Config, observability *telemetry.Telemetry,
-	transactionManager *transaction.Manager, tripRepository *repository.Repository, worker *positions.Pool,
-) (http.Handler, error) {
+func (c *Container) wire(cfg config.Config, manager *transaction.Manager, repo *repository.Repository) error {
 	queryTimeout := cfg.Database.QueryTimeout
-	createTrip := create.New(tripRepository, transactionManager, queryTimeout, cfg.IdempotencyKeyTTL)
-	getTrip := get.New(tripRepository, queryTimeout)
-	finishTrip := finish.New(tripRepository, transactionManager, queryTimeout)
-
-	tripsMeter := observability.Meters.Meter("tripgo/trips")
-	events, err := telemetry.NewTripEvents(createTrip, finishTrip, observability.Logger, tripsMeter)
+	createTrip := create.New(repo, manager, queryTimeout, cfg.IdempotencyKeyTTL)
+	getTrip := get.New(repo, queryTimeout)
+	finishTrip := finish.New(repo, manager, queryTimeout)
+	meter := c.observability.Meters.Meter("tripgo/trips")
+	events, err := telemetry.NewTripEvents(createTrip, finishTrip, c.Logger, meter)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	writer := response.New(observability.Logger)
-	positionSaver := positionsave.New(tripRepository, transactionManager, worker, queryTimeout, time.Now)
-	positionEvents, err := telemetry.NewPositionEvents(positionSaver, tripsMeter)
+	saver := positionsave.New(repo, manager, c.positions, queryTimeout, time.Now)
+	positionEvents, err := telemetry.NewPositionEvents(saver, meter)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	positionReader := positionlist.New(tripRepository, queryTimeout)
+	c.notifications = notifications.New(positionEvents, events, cfg.GRPC.WatchBuffer)
+	completion, err := producer.New(c.notifications, c.producer, cfg.Broker.EventsTopic, c.Logger, meter)
+	if err != nil {
+		return err
+	}
+	commands, err := telemetry.NewCommandEvents(createTrip, c.Logger, meter)
+	if err != nil {
+		return err
+	}
+	consumerHandler, err := tripcommands.New(commands, c.producer, cfg.Broker.DLQTopic, c.Logger, c.observability.Traces, meter)
+	if err != nil {
+		return err
+	}
+	c.consumer, err = kafka.NewConsumer(cfg.Broker, consumerHandler, c.Logger, meter)
+	if err != nil {
+		return err
+	}
+	reader := positionlist.New(repo, queryTimeout)
+	c.RPC, c.checks, err = rpc.New(rpc.Endpoints{
+		Create: createrpc.New(events), Get: getrpc.New(getTrip), Finish: finishrpc.New(completion),
+		Add: addposition.New(c.notifications), List: listpositions.New(reader),
+		Watch: watch.New(getTrip, c.notifications, cfg.GRPC.WatchDrainTimeout),
+	}, c.Logger, c.observability.Traces, c.observability.Meters.Meter("tripgo/grpc"))
+	if err != nil {
+		return err
+	}
+	writer := response.New(c.Logger)
 	router, err := transport.NewRouter(transport.Endpoints{
-		Save:      positionsavehttp.New(positionEvents, writer),
-		List:      positionlisthttp.New(positionReader, writer),
-		Create:    createhttp.New(events, writer),
-		Get:       gethttp.New(getTrip, writer),
-		Finish:    finishhttp.New(events, writer),
-		Liveness:  health.New(writer),
-		Readiness: ready.New(database, queryTimeout, writer),
+		Save: positionsavehttp.New(c.notifications, writer), List: positionlisthttp.New(reader, writer),
+		Create: createhttp.New(events, writer), Get: gethttp.New(getTrip, writer), Finish: finishhttp.New(completion, writer),
+		Liveness: httphealth.New(writer), Readiness: ready.New(c.database, queryTimeout, writer),
 	}, writer)
 	if err != nil {
-		return nil, err
+		return err
 	}
-
-	handler, err := middleware.New(router, observability.Logger, observability.Traces, observability.Meters.Meter("tripgo/http"), writer.Panic)
+	handler, err := middleware.New(router, c.Logger, c.observability.Traces, c.observability.Meters.Meter("tripgo/http"), writer.Panic)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if err := telemetry.ObserveActiveTrips(tripsMeter, func(ctx context.Context) (int64, error) {
-		countCtx, cancel := context.WithTimeout(ctx, queryTimeout)
+	c.Server = &http.Server{
+		Addr: cfg.HTTP.Addr, Handler: handler, ReadTimeout: cfg.HTTP.ReadTimeout,
+		ReadHeaderTimeout: cfg.HTTP.ReadHeaderTimeout, WriteTimeout: cfg.HTTP.WriteTimeout, IdleTimeout: cfg.HTTP.IdleTimeout,
+	}
+	return telemetry.ObserveActiveTrips(meter, func(ctx context.Context) (int64, error) {
+		ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 		defer cancel()
-		return tripRepository.CountActive(countCtx)
-	}); err != nil {
-		return nil, err
+		return repo.CountActive(ctx)
+	})
+}
+
+func (c *Container) Start(ctx context.Context) {
+	c.positions.Start(ctx)
+	c.Logger.InfoContext(ctx, "position workers started")
+	c.consumer.Start(ctx)
+	c.Logger.InfoContext(ctx, "Kafka consumer started")
+	c.started = true
+}
+
+func (c *Container) Shutdown(ctx context.Context) error {
+	c.checks.Shutdown()
+	c.notifications.Close()
+	done := make(chan struct{})
+	go func() { c.RPC.GracefulStop(); close(done) }()
+	err := c.Server.Shutdown(ctx)
+	select {
+	case <-done:
+	case <-ctx.Done():
+		c.RPC.Stop()
+		err = errors.Join(err, ctx.Err())
+		<-done
 	}
-	return handler, nil
+	if err != nil {
+		_ = c.Server.Close()
+	}
+	return errors.Join(err, c.Close(ctx))
 }
 
 func (c *Container) Close(ctx context.Context) error {
-	if err := c.positions.Stop(ctx); err != nil {
-		return err
+	if c.notifications != nil {
+		c.notifications.Close()
 	}
-	c.push.Close()
-	err := c.observability.Close(ctx)
-	c.database.Close()
-	return err
+	if c.consumer != nil {
+		if err := c.consumer.Stop(ctx); err != nil {
+			return err
+		}
+		if c.started {
+			c.Logger.InfoContext(ctx, "Kafka consumer stopped")
+		}
+	}
+	if c.positions != nil {
+		if err := c.positions.Stop(ctx); err != nil {
+			return err
+		}
+		if c.started {
+			c.Logger.InfoContext(ctx, "position workers stopped")
+		}
+	}
+	closed := make(chan error, 1)
+	go func() {
+		if c.push != nil {
+			c.push.Close()
+		}
+		if c.producer != nil {
+			c.producer.Close()
+		}
+		var err error
+		if c.observability != nil {
+			err = c.observability.Close(ctx)
+		}
+		if c.database != nil {
+			c.database.Close()
+		}
+		closed <- err
+	}()
+	select {
+	case err := <-closed:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
-
-func (c *Container) Start(ctx context.Context) { c.positions.Start(ctx) }

@@ -15,6 +15,8 @@ type Config struct {
 	Database          DatabaseConfig
 	Telemetry         TelemetryConfig
 	Positions         PositionsConfig
+	GRPC              GRPCConfig
+	Broker            BrokerConfig
 }
 
 type HTTPConfig struct {
@@ -124,7 +126,12 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	rpc, broker, err := loadEvents()
+	if err != nil {
+		return Config{}, err
+	}
 	return Config{
+		GRPC: rpc, Broker: broker,
 		HTTP: HTTPConfig{
 			Addr:              httpAddr,
 			ReadTimeout:       httpReadTimeout,

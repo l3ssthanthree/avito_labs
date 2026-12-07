@@ -8,7 +8,7 @@ import (
 func TestPositionsConfig(t *testing.T) {
 	values := map[string]string{
 		"POSITION_CHECK_INTERVAL": "30s", "POSITION_STALE_AFTER": "60s", "POSITION_WORKERS": "4",
-		"POSITION_QUEUE_SIZE": "100", "POSITION_SCAN_BATCH_SIZE": "100", "PUSH_HTTP_URL": "http://localhost:8090", "PUSH_REQUEST_TIMEOUT": "1s",
+		"POSITION_QUEUE_SIZE": "100", "POSITION_SCAN_BATCH_SIZE": "100", "PUSH_GRPC_ADDR": "localhost:9090", "PUSH_REQUEST_TIMEOUT": "1s",
 	}
 	for name, value := range values {
 		t.Setenv(name, value)
@@ -23,10 +23,10 @@ func TestPositionsConfig(t *testing.T) {
 		{"POSITION_STALE_AFTER", "0s"},
 		{"POSITION_CHECK_INTERVAL", ""},
 		{"PUSH_REQUEST_TIMEOUT", "-1s"},
-		{"PUSH_HTTP_URL", ""},
-		{"PUSH_HTTP_URL", "ftp://localhost"},
-		{"PUSH_HTTP_URL", "http://user:password@localhost"},
-		{"PUSH_HTTP_URL", "http://localhost?token=secret"},
+		{"PUSH_GRPC_ADDR", ""},
+		{"PUSH_GRPC_ADDR", "localhost"},
+		{"PUSH_GRPC_ADDR", "http://user:password@localhost"},
+		{"PUSH_GRPC_ADDR", "http://localhost?token=secret"},
 	} {
 		t.Run(tc.name+"/"+tc.value, func(t *testing.T) {
 			t.Setenv(tc.name, tc.value)

@@ -4,47 +4,62 @@ package push
 
 import (
 	"context"
-	"errors"
-	"net/http"
-	"net/http/httptest"
+	"net"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	metricnoop "go.opentelemetry.io/otel/metric/noop"
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+
+	pb "github.com/l3ssthanthree/avito_labs/internal/generated/push/v1"
 )
+
+type blockingPush struct {
+	pb.UnimplementedPushServiceServer
+	received chan metadata.MD
+}
+
+func (s *blockingPush) SendPush(ctx context.Context, _ *pb.SendPushRequest) (*pb.SendPushResponse, error) {
+	md, _ := metadata.FromIncomingContext(ctx)
+	s.received <- md
+	<-ctx.Done()
+	return nil, status.FromContextError(ctx.Err()).Err()
+}
 
 func TestPushClientTimeoutAndPropagation(t *testing.T) {
 	t.Parallel()
-	received := make(chan http.Header, 1)
-	release := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		received <- r.Header.Clone()
-		select {
-		case <-r.Context().Done():
-		case <-release:
-		}
-	}))
-	defer server.Close()
-	defer close(release)
-	gateway, err := New(server.URL, 200*time.Millisecond, noop.NewTracerProvider())
+	var lc net.ListenConfig
+	listener, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := grpc.NewServer()
+	stub := &blockingPush{received: make(chan metadata.MD, 1)}
+	pb.RegisterPushServiceServer(server, stub)
+	go func() { _ = server.Serve(listener) }()
+	defer server.Stop()
+	gateway, err := New(listener.Addr().String(), 500*time.Millisecond, noop.NewTracerProvider(), metricnoop.NewMeterProvider().Meter("test"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer gateway.Close()
 	spanCtx := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{1}, TraceFlags: trace.FlagsSampled})
 	ctx := trace.ContextWithSpanContext(t.Context(), spanCtx)
-	err = gateway.RequestPosition(ctx, uuid.New(), uuid.New())
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("timeout was not enforced: %v", err)
+	if err := gateway.RequestPosition(ctx, uuid.New(), uuid.New()); status.Code(err) != codes.DeadlineExceeded {
+		t.Fatalf("deadline not enforced: %v", err)
 	}
 	select {
-	case headers := <-received:
-		if headers.Get("Traceparent") == "" {
-			t.Fatal("trace context not propagated")
+	case md := <-stub.received:
+		if len(md.Get("traceparent")) != 1 {
+			t.Fatal("missing trace context")
 		}
-	default:
-		t.Fatal("request did not reach test server before its timeout")
+	case <-time.After(time.Second):
+		t.Fatal("push never reached gRPC server")
 	}
 }
