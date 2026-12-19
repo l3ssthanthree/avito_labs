@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"net/url"
 	"time"
 )
 
@@ -12,7 +11,7 @@ type PositionsConfig struct {
 	Workers       int
 	QueueSize     int
 	ScanBatchSize int
-	PushURL       string
+	PushAddr      string
 	PushTimeout   time.Duration
 }
 
@@ -43,14 +42,13 @@ func loadPositions() (PositionsConfig, error) {
 		}
 		*target = int(value)
 	}
-	raw, err := required("PUSH_HTTP_URL")
+	raw, err := required("PUSH_GRPC_ADDR")
 	if err != nil {
 		return cfg, err
 	}
-	endpoint, err := url.Parse(raw)
-	if err != nil || endpoint.Hostname() == "" || (endpoint.Scheme != "http" && endpoint.Scheme != "https") || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" {
-		return cfg, fmt.Errorf("PUSH_HTTP_URL must be an absolute HTTP or HTTPS URL without credentials, query or fragment")
+	if err := validateAddress("PUSH_GRPC_ADDR", raw, false); err != nil {
+		return cfg, err
 	}
-	cfg.PushURL = raw
+	cfg.PushAddr = raw
 	return cfg, nil
 }

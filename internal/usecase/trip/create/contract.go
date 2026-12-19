@@ -13,6 +13,8 @@ import (
 )
 
 type tripRepository interface {
+	ReserveCommand(ctx context.Context, commandID, tripID uuid.UUID) (bool, error)
+	GetCommandTrip(ctx context.Context, commandID uuid.UUID) (domain.Trip, error)
 	Create(ctx context.Context, trip domain.Trip) error
 	AddStatusHistory(ctx context.Context, tripID uuid.UUID, fromStatus *domain.Status, toStatus domain.Status, reason *string) error
 	Get(ctx context.Context, tripID uuid.UUID) (domain.Trip, error)

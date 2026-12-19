@@ -11,8 +11,13 @@ generate:
 		-include-operation-ids createTrip,getTrip,finishTrip,createTripPosition,listTripPositions,health,ready \
 		-package api -o internal/generated/api/api.gen.go \
 		contracts/openapi/trip-service.openapi.yaml
-	go tool oapi-codegen -generate types,client -include-operation-ids sendPush \
-		-package push -o internal/generated/push/api.gen.go contracts/openapi/push-service.openapi.yaml
+	protoc -I contracts/proto --go_out=internal/generated --go_opt=paths=source_relative \
+		--go_opt=Mpush/v1/push.proto=github.com/l3ssthanthree/avito_labs/internal/generated/push/v1 \
+		--go-grpc_out=internal/generated --go-grpc_opt=paths=source_relative \
+		--go-grpc_opt=Mpush/v1/push.proto=github.com/l3ssthanthree/avito_labs/internal/generated/push/v1 \
+		--plugin=protoc-gen-go="$$(go tool -n protoc-gen-go)" \
+		--plugin=protoc-gen-go-grpc="$$(go tool -n protoc-gen-go-grpc)" \
+		contracts/proto/trip/v1/trip_service.proto contracts/proto/push/v1/push.proto
 	go generate ./internal/...
 
 migrate:
@@ -33,7 +38,7 @@ test:
 
 test-integration:
 	set -a; source $(ENV_DEFAULTS); source $(ENV_FILE); set +a; \
-		go test -race -count=2 -tags=integration ./internal/repository/... ./internal/gateway/...
+		go test -race -count=2 -tags=integration ./internal/repository/... ./internal/gateway/... ./internal/infra/kafka/... ./internal/grpc/...
 
 lint:
 	$(GOLANGCI_LINT) run ./...

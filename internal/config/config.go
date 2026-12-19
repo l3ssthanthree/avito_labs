@@ -8,6 +8,9 @@ import (
 )
 
 type Config struct {
+	Retry             RetryConfig
+	Push              PushConfig
+	Cache             CacheConfig
 	HTTP              HTTPConfig
 	LogLevel          string
 	ShutdownTimeout   time.Duration
@@ -15,6 +18,8 @@ type Config struct {
 	Database          DatabaseConfig
 	Telemetry         TelemetryConfig
 	Positions         PositionsConfig
+	GRPC              GRPCConfig
+	Broker            BrokerConfig
 }
 
 type HTTPConfig struct {
@@ -124,7 +129,12 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
-	return Config{
+	rpc, broker, err := loadEvents()
+	if err != nil {
+		return Config{}, err
+	}
+	cfg := Config{
+		GRPC: rpc, Broker: broker,
 		HTTP: HTTPConfig{
 			Addr:              httpAddr,
 			ReadTimeout:       httpReadTimeout,
@@ -145,7 +155,11 @@ func Load() (Config, error) {
 			ConnectTimeout:  connectTimeout,
 			QueryTimeout:    queryTimeout,
 		},
-	}, nil
+	}
+	if err := loadResilience(&cfg); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
 }
 
 func required(name string) (string, error) {

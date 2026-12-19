@@ -101,6 +101,21 @@ func (mr *MocktripRepositoryMockRecorder) Get(ctx, tripID any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Get", reflect.TypeOf((*MocktripRepository)(nil).Get), ctx, tripID)
 }
 
+// GetCommandTrip mocks base method.
+func (m *MocktripRepository) GetCommandTrip(ctx context.Context, commandID uuid.UUID) (trip.Trip, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetCommandTrip", ctx, commandID)
+	ret0, _ := ret[0].(trip.Trip)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetCommandTrip indicates an expected call of GetCommandTrip.
+func (mr *MocktripRepositoryMockRecorder) GetCommandTrip(ctx, commandID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetCommandTrip", reflect.TypeOf((*MocktripRepository)(nil).GetCommandTrip), ctx, commandID)
+}
+
 // GetIdempotencyRecord mocks base method.
 func (m *MocktripRepository) GetIdempotencyRecord(ctx context.Context, key uuid.UUID) (model.IdempotencyRecord, error) {
 	m.ctrl.T.Helper()
@@ -114,6 +129,21 @@ func (m *MocktripRepository) GetIdempotencyRecord(ctx context.Context, key uuid.
 func (mr *MocktripRepositoryMockRecorder) GetIdempotencyRecord(ctx, key any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetIdempotencyRecord", reflect.TypeOf((*MocktripRepository)(nil).GetIdempotencyRecord), ctx, key)
+}
+
+// ReserveCommand mocks base method.
+func (m *MocktripRepository) ReserveCommand(ctx context.Context, commandID, tripID uuid.UUID) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReserveCommand", ctx, commandID, tripID)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ReserveCommand indicates an expected call of ReserveCommand.
+func (mr *MocktripRepositoryMockRecorder) ReserveCommand(ctx, commandID, tripID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReserveCommand", reflect.TypeOf((*MocktripRepository)(nil).ReserveCommand), ctx, commandID, tripID)
 }
 
 // ReserveIdempotencyKey mocks base method.

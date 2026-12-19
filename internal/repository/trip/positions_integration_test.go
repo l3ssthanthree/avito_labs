@@ -34,10 +34,8 @@ func TestPositionMigrationsDownAndUp(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	for range 2 {
-		if _, err := provider.Down(ctx); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := provider.DownTo(ctx, 3); err != nil {
+		t.Fatal(err)
 	}
 	var exists bool
 	err = pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns

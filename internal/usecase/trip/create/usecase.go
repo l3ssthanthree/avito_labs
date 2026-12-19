@@ -35,6 +35,17 @@ func New(
 }
 
 func (s *Usecase) Create(ctx context.Context, input domain.CreateInput, idempotencyKey *uuid.UUID) (domain.Trip, bool, error) {
+	return s.create(ctx, input, idempotencyKey, nil)
+}
+
+func (s *Usecase) CreateCommand(ctx context.Context, input domain.CreateInput, commandID uuid.UUID) (domain.Trip, bool, error) {
+	if commandID == uuid.Nil {
+		return domain.Trip{}, false, &domain.ValidationError{Field: "command_id", Reason: "must be a nonzero UUID"}
+	}
+	return s.create(ctx, input, nil, &commandID)
+}
+
+func (s *Usecase) create(ctx context.Context, input domain.CreateInput, idempotencyKey, commandID *uuid.UUID) (domain.Trip, bool, error) {
 	now := time.Now().UTC()
 	trip, err := domain.New(uuid.New(), input, now)
 	if err != nil {
@@ -46,6 +57,17 @@ func (s *Usecase) Create(ctx context.Context, input domain.CreateInput, idempote
 
 	var replayed bool
 	err = s.txManager.Do(queryCtx, func(txCtx context.Context) error {
+		if commandID != nil {
+			reserved, err := s.repository.ReserveCommand(txCtx, *commandID, trip.ID)
+			if err != nil {
+				return err
+			}
+			if !reserved {
+				trip, err = s.repository.GetCommandTrip(txCtx, *commandID)
+				replayed = true
+				return err
+			}
+		}
 		if idempotencyKey != nil {
 			requestHash, err := hashCreateInput(input)
 			if err != nil {

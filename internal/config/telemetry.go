@@ -4,11 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"time"
 )
 
 type TelemetryConfig struct {
-	ServiceName string
-	Protocol    string
+	ServiceName   string
+	Protocol      string
+	ExportTimeout time.Duration
 }
 
 func loadTelemetry() (TelemetryConfig, error) {
@@ -34,5 +36,12 @@ func loadTelemetry() (TelemetryConfig, error) {
 	if _, err := required("OTEL_TRACES_SAMPLER"); err != nil {
 		return TelemetryConfig{}, err
 	}
-	return TelemetryConfig{ServiceName: service, Protocol: protocol}, nil
+	timeout, err := integer("OTEL_EXPORTER_OTLP_TIMEOUT")
+	if err != nil {
+		return TelemetryConfig{}, err
+	}
+	if timeout <= 0 {
+		return TelemetryConfig{}, fmt.Errorf("OTEL_EXPORTER_OTLP_TIMEOUT must be positive milliseconds")
+	}
+	return TelemetryConfig{ServiceName: service, Protocol: protocol, ExportTimeout: time.Duration(timeout) * time.Millisecond}, nil
 }
