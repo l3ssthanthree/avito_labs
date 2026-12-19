@@ -8,6 +8,9 @@ import (
 )
 
 type Config struct {
+	Retry             RetryConfig
+	Push              PushConfig
+	Cache             CacheConfig
 	HTTP              HTTPConfig
 	LogLevel          string
 	ShutdownTimeout   time.Duration
@@ -130,7 +133,7 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	return Config{
+	cfg := Config{
 		GRPC: rpc, Broker: broker,
 		HTTP: HTTPConfig{
 			Addr:              httpAddr,
@@ -152,7 +155,11 @@ func Load() (Config, error) {
 			ConnectTimeout:  connectTimeout,
 			QueryTimeout:    queryTimeout,
 		},
-	}, nil
+	}
+	if err := loadResilience(&cfg); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
 }
 
 func required(name string) (string, error) {

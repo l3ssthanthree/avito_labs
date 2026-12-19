@@ -21,6 +21,7 @@ import (
 	traceapi "go.opentelemetry.io/otel/trace"
 
 	"github.com/l3ssthanthree/avito_labs/internal/config"
+	"github.com/l3ssthanthree/avito_labs/internal/infra/retry"
 	"github.com/l3ssthanthree/avito_labs/internal/model"
 )
 
@@ -55,7 +56,7 @@ func TestPublishTraceContextAndMetric(t *testing.T) {
 	metrics := metric.NewManualReader()
 	meters := metric.NewMeterProvider(metric.WithReader(metrics))
 	defer func() { _ = meters.Shutdown(t.Context()) }()
-	producer, err := NewProducer(config.BrokerConfig{Brokers: brokers, Timeout: 3 * time.Second, BatchSize: 10}, traces, meters.Meter("test"))
+	producer, err := NewProducer(config.BrokerConfig{Brokers: brokers, Timeout: 3 * time.Second, BatchSize: 10}, retry.Policy{}, traces, meters.Meter("test"))
 	if err != nil {
 		t.Fatal(err)
 	}

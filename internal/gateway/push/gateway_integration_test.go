@@ -17,7 +17,9 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/l3ssthanthree/avito_labs/internal/config"
 	pb "github.com/l3ssthanthree/avito_labs/internal/generated/push/v1"
+	"github.com/l3ssthanthree/avito_labs/internal/infra/retry"
 )
 
 type blockingPush struct {
@@ -44,7 +46,7 @@ func TestPushClientTimeoutAndPropagation(t *testing.T) {
 	pb.RegisterPushServiceServer(server, stub)
 	go func() { _ = server.Serve(listener) }()
 	defer server.Stop()
-	gateway, err := New(listener.Addr().String(), 500*time.Millisecond, noop.NewTracerProvider(), metricnoop.NewMeterProvider().Meter("test"))
+	gateway, err := New(listener.Addr().String(), 500*time.Millisecond, config.PushConfig{RPS: 1, Burst: 1, Failures: 1}, retry.Policy{}, noop.NewTracerProvider(), metricnoop.NewMeterProvider().Meter("test"))
 	if err != nil {
 		t.Fatal(err)
 	}

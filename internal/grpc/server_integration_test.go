@@ -34,6 +34,7 @@ import (
 	"github.com/l3ssthanthree/avito_labs/internal/container"
 	pb "github.com/l3ssthanthree/avito_labs/internal/generated/trip/v1"
 	"github.com/l3ssthanthree/avito_labs/internal/infra/kafka"
+	"github.com/l3ssthanthree/avito_labs/internal/infra/retry"
 	"github.com/l3ssthanthree/avito_labs/internal/infra/telemetry"
 	"github.com/l3ssthanthree/avito_labs/internal/model"
 )
@@ -314,7 +315,7 @@ func testCommands(t *testing.T, ctx context.Context, env *environment) {
 			t.Error(err)
 		}
 	}()
-	publisher, err := kafka.NewProducer(env.cfg.Broker, observability.Traces, observability.Meters.Meter("test/commands"))
+	publisher, err := kafka.NewProducer(env.cfg.Broker, retry.Policy{}, observability.Traces, observability.Meters.Meter("test/commands"))
 	if err != nil {
 		t.Fatal(err)
 	}
